@@ -243,7 +243,7 @@ List> get _filtered {
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              children: ['الكل', ..._difficulties].map((d) {
+              children: const ['الكل', 'سهل', 'متوسط', 'متفوقين'].map((d) {
                 return Padding(
                   padding: const EdgeInsets.only(left: 6),
                   child: ChoiceChip(
