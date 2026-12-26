@@ -93,7 +93,7 @@ class ProDbService {
   }
 
   // --- الشعب ---
-  Future<List>> getClasses() async {
+ Future<List>>
     final db = await database;
     return db.query('classes', orderBy: 'id DESC');
   }
@@ -113,7 +113,7 @@ class ProDbService {
   }
 
   // --- الطلاب ---
-  Future<List>> getStudents(int classId) async {
+  Future<List>>
     final db = await database;
     return db.query('students', where: 'class_id = ?', whereArgs: [classId], orderBy: 'name ASC');
   }
@@ -129,7 +129,7 @@ class ProDbService {
   }
 
   // --- سجل الحضور والعلامات ---
-  Future<List>> getStudentRecords(int studentId) async {
+  Future<List>>
     final db = await database;
     return db.query('student_records', where: 'student_id = ?', whereArgs: [studentId], orderBy: 'id DESC');
   }
@@ -154,7 +154,7 @@ class ProDbService {
   }
 
   // --- متتبع الدروس ---
-  Future<List>> getLessons(int classId) async {
+  Future<List>>
     final db = await database;
     return db.query('lessons', where: 'class_id = ?', whereArgs: [classId], orderBy: 'id ASC');
   }
@@ -180,7 +180,7 @@ class ProDbService {
   }
 
   // --- الحاسبة المالية ---
-  Future<List>> getFinanceLogs() async {
+  Future<List>>
     final db = await database;
     return db.query('finance_logs', orderBy: 'id DESC');
   }
