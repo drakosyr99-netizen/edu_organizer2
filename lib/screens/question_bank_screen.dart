@@ -19,7 +19,7 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
   final _picker = ImagePicker();
   List> _questions = [];
   String _selectedDifficulty = 'الكل';
-  String _searchQuery = '';
+  static const _difficulties = ['سهل', 'متوسط', 'متفوقين'];
 
   static const List<String> _difficulties = ['سهل', 'متوسط', 'متفوقين'];
   static const List<String> _mathSymbols = [
