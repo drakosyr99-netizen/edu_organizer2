@@ -1,23 +1,39 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/edu_models.dart';
+import 'screens/tools_screens.dart';
 import 'services/db_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
   final isDark = prefs.getBool('is_dark') ?? false;
-  runApp(EduOrganizerApp(initialDark: isDark));
+  final appPin = prefs.getString('app_pin') ?? '';
+  final lockOnStart = prefs.getBool('lock_on_start') ?? false;
+  runApp(EduOrganizerApp(
+    initialDark: isDark,
+    initialLocked: lockOnStart && appPin.isNotEmpty,
+    savedPin: appPin,
+  ));
 }
 
 class EduOrganizerApp extends StatefulWidget {
   final bool initialDark;
-  const EduOrganizerApp({super.key, required this.initialDark});
+  final bool initialLocked;
+  final String savedPin;
+
+  const EduOrganizerApp({
+    super.key,
+    required this.initialDark,
+    required this.initialLocked,
+    required this.savedPin,
+  });
 
   @override
   State<EduOrganizerApp> createState() => _EduOrganizerAppState();
@@ -25,11 +41,13 @@ class EduOrganizerApp extends StatefulWidget {
 
 class _EduOrganizerAppState extends State<EduOrganizerApp> {
   late bool _isDark;
+  late bool _isLocked;
 
   @override
   void initState() {
     super.initState();
     _isDark = widget.initialDark;
+    _isLocked = widget.initialLocked;
   }
 
   Future<void> _toggleTheme() async {
@@ -61,7 +79,71 @@ class _EduOrganizerAppState extends State<EduOrganizerApp> {
         colorSchemeSeed: const Color(0xFF1E6B7B),
         brightness: Brightness.dark,
       ),
-      home: HomeScreen(isDark: _isDark, onToggleTheme: _toggleTheme),
+      home: _isLocked
+          ? PinLockScreen(
+              expectedPin: widget.savedPin,
+              onUnlocked: () => setState(() => _isLocked = false),
+            )
+          : HomeScreen(isDark: _isDark, onToggleTheme: _toggleTheme),
+    );
+  }
+}
+
+class PinLockScreen extends StatefulWidget {
+  final String expectedPin;
+  final VoidCallback onUnlocked;
+  const PinLockScreen({super.key, required this.expectedPin, required this.onUnlocked});
+
+  @override
+  State<PinLockScreen> createState() => _PinLockScreenState();
+}
+
+class _PinLockScreenState extends State<PinLockScreen> {
+  final _ctrl = TextEditingController();
+  String _error = '';
+
+  void _check() {
+    if (_ctrl.text.trim() == widget.expectedPin) {
+      widget.onUnlocked();
+    } else {
+      setState(() => _error = 'الرمز غير صحيح، حاول مرة أخرى');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.lock_outline, size: 64, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(height: 16),
+              Text('التطبيق محمي برمز سري', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _ctrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                decoration: InputDecoration(
+                  hintText: 'أدخل الرمز السري (PIN)',
+                  errorText: _error.isEmpty ? null : _error,
+                  border: const OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _check(),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(onPressed: _check, child: const Text('فتح التطبيق')),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -77,14 +159,14 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final _db = DbService.instance;
+  final _imagePicker = ImagePicker();
   List<CategoryFolder> _folders = [];
   List<EduFile> _allFiles = [];
-  int _navIndex = 0; // 0: ملفاتي، 1: المفضلة، 2: الأخيرة، 3: سلة الطباعة
-  int? _currentFolderId; // null = المستوى الرئيسي
+  int _navIndex = 0; // 0: ملفاتي، 1: الجدول، 2: المفضلة، 3: الأخيرة، 4: الطباعة
+  int? _currentFolderId;
   String? _selectedTag;
   String _searchQuery = '';
 
-  // وضع التحديد المتعدد
   bool _selectionMode = false;
   final Set<int> _selectedFileIds = {};
 
@@ -136,15 +218,14 @@ class _HomeScreenState extends State<HomeScreen> {
   List<EduFile> get _filteredFiles {
     List<EduFile> list = List.from(_allFiles);
 
-    if (_navIndex == 1) {
+    if (_navIndex == 2) {
       list = list.where((f) => f.isFavorite).toList();
-    } else if (_navIndex == 2) {
+    } else if (_navIndex == 3) {
       list = list.where((f) => f.lastOpenedAt != null).toList()
         ..sort((a, b) => b.lastOpenedAt!.compareTo(a.lastOpenedAt!));
-    } else if (_navIndex == 3) {
+    } else if (_navIndex == 4) {
       list = list.where((f) => f.inPrintBasket).toList();
-    } else {
-      // في التبويب الرئيسي: إذا لم يكن هناك بحث أو وسم، اعرض ملفات المجلد الحالي
+    } else if (_navIndex == 0) {
       if (_searchQuery.trim().isEmpty && _selectedTag == null && _currentFolderId != null) {
         list = list.where((f) => f.folderId == _currentFolderId).toList();
       }
@@ -193,7 +274,165 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openFile(EduFile file) async {
     await _db.markOpened(file);
     await _loadData();
-    await OpenFilex.open(file.filePath);
+    if (file.fileType == 'image' && mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ImageViewerScreen(title: file.title, filePath: file.filePath),
+        ),
+      );
+    } else {
+      await OpenFilex.open(file.filePath);
+    }
+  }
+
+  Future<void> _openFolderWithLockCheck(CategoryFolder folder) async {
+    if (!folder.isLocked) {
+      setState(() {
+        _navIndex = 0;
+        _currentFolderId = folder.id;
+      });
+      return;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    final savedPin = prefs.getString('app_pin') ?? '';
+    if (savedPin.isEmpty) {
+      setState(() {
+        _navIndex = 0;
+        _currentFolderId = folder.id;
+      });
+      return;
+    }
+
+    final ctrl = TextEditingController();
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('مجلد محمي: ${folder.name}'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'أدخل الرمز السري (PIN)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == savedPin),
+            child: const Text('فتح'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok == true) {
+      setState(() {
+        _navIndex = 0;
+        _currentFolderId = folder.id;
+      });
+    } else if (ok == false && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('الرمز السري غير صحيح')),
+      );
+    }
+  }
+
+  Future<void> _showSecuritySettingsDialog() async {
+    final prefs = await SharedPreferences.getInstance();
+    final pinCtrl = TextEditingController(text: prefs.getString('app_pin') ?? '');
+    bool lockOnStart = prefs.getBool('lock_on_start') ?? false;
+
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('إعدادات القفل والحماية'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: pinCtrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'الرمز السري (اتركه فارغاً لإلغاء القفل)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('قفل التطبيق عند الفتح'),
+                value: lockOnStart,
+                onChanged: (v) => setDlgState(() => lockOnStart = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () async {
+                final pin = pinCtrl.text.trim();
+                await prefs.setString('app_pin', pin);
+                await prefs.setBool('lock_on_start', pin.isNotEmpty && lockOnStart);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('تم حفظ إعدادات الحماية')),
+                  );
+                }
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFolderOptions(CategoryFolder folder) async {
+    await showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(folder.isLocked ? Icons.lock_open : Icons.lock_outline),
+              title: Text(folder.isLocked ? 'إلغاء قفل المجلد' : 'قفل المجلد برمز سري'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final prefs = await SharedPreferences.getInstance();
+                if (!folder.isLocked && (prefs.getString('app_pin') ?? '').isEmpty) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('اضبط رمزاً سرياً أولاً من قائمة الإعدادات')),
+                    );
+                  }
+                  return;
+                }
+                await _db.updateFolder(folder.copyWith(isLocked: !folder.isLocked));
+                await _loadData();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('حذف المجلد', style: TextStyle(color: Colors.red)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await _db.deleteFolder(folder.id!);
+                if (_currentFolderId == folder.id) _currentFolderId = folder.parentId;
+                await _loadData();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _shareFile(EduFile file) async {
@@ -344,32 +583,66 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: Theme.of(ctx).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 12),
-                  if (existing == null)
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.upload_file),
-                      label: Text(
-                        pickedPath == null
-                            ? 'اختر ملف (PDF / Word / صورة)'
-                            : 'تم اختيار: ${p.basename(pickedPath!)}',
-                      ),
-                      onPressed: () async {
-                        final res = await FilePicker.platform.pickFiles(
-                          type: FileType.custom,
-                          allowedExtensions: ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'webp'],
-                        );
-                        if (res != null && res.files.single.path != null) {
-                          final path = res.files.single.path!;
-                          final ext = p.extension(path).replaceAll('.', '').toLowerCase();
-                          setSheetState(() {
-                            pickedPath = path;
-                            fileType = (ext == 'pdf' || ext == 'doc' || ext == 'docx') ? ext : 'image';
-                            if (titleCtrl.text.isEmpty) {
-                              titleCtrl.text = p.basenameWithoutExtension(path);
-                            }
-                          });
-                        }
-                      },
+                  if (existing == null) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.upload_file),
+                            label: const Text('ملف من الجهاز'),
+                            onPressed: () async {
+                              final res = await FilePicker.platform.pickFiles(
+                                type: FileType.custom,
+                                allowedExtensions: ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'webp'],
+                              );
+                              if (res != null && res.files.single.path != null) {
+                                final path = res.files.single.path!;
+                                final ext = p.extension(path).replaceAll('.', '').toLowerCase();
+                                setSheetState(() {
+                                  pickedPath = path;
+                                  fileType = (ext == 'pdf' || ext == 'doc' || ext == 'docx') ? ext : 'image';
+                                  if (titleCtrl.text.isEmpty) {
+                                    titleCtrl.text = p.basenameWithoutExtension(path);
+                                  }
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.camera_alt_outlined),
+                            label: const Text('تصوير بالكاميرا'),
+                            onPressed: () async {
+                              final photo = await _imagePicker.pickImage(
+                                source: ImageSource.camera,
+                                imageQuality: 85,
+                              );
+                              if (photo != null) {
+                                setSheetState(() {
+                                  pickedPath = photo.path;
+                                  fileType = 'image';
+                                  if (titleCtrl.text.isEmpty) {
+                                    final now = DateTime.now();
+                                    titleCtrl.text = 'ورقة مصوّرة ${now.day}-${now.month}';
+                                  }
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      ],
                     ),
+                    if (pickedPath != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          'تم اختيار: ${p.basename(pickedPath!)}',
+                          style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.primary),
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: 12),
                   TextField(
                     controller: titleCtrl,
@@ -707,6 +980,13 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _openFolderById(int folderId) {
+    final folder = _folderById(folderId);
+    if (folder != null) {
+      _openFolderWithLockCheck(folder);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final files = _filteredFiles;
@@ -749,13 +1029,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 _navIndex == 0
                     ? (currentFolder?.name ?? 'منظّم ملفاتي')
                     : _navIndex == 1
-                        ? 'المفضلة'
+                        ? 'جدول الحصص'
                         : _navIndex == 2
-                            ? 'الأخيرة'
-                            : 'سلة الطباعة',
+                            ? 'المفضلة'
+                            : _navIndex == 3
+                                ? 'الأخيرة'
+                                : 'سلة الطباعة',
               ),
               actions: [
-                if (_navIndex == 3 && files.isNotEmpty) ...[
+                if (_navIndex == 4 && files.isNotEmpty) ...[
                   IconButton(
                     icon: const Icon(Icons.share),
                     tooltip: 'مشاركة سلة الطباعة دفعة واحدة',
@@ -771,6 +1053,20 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
                 IconButton(
+                  icon: const Icon(Icons.analytics_outlined),
+                  tooltip: 'لوحة التحكم والإحصائيات',
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => DashboardScreen(
+                        files: _allFiles,
+                        folders: _folders,
+                        onOpenFolder: _openFolderById,
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
                   icon: Icon(widget.isDark ? Icons.light_mode : Icons.dark_mode),
                   onPressed: widget.onToggleTheme,
                   tooltip: 'تبديل الوضع الليلي',
@@ -780,195 +1076,197 @@ class _HomeScreenState extends State<HomeScreen> {
                     if (val == 'backup') _handleBackup();
                     if (val == 'restore') _handleRestore();
                     if (val == 'folder') _showAddFolderDialog();
+                    if (val == 'security') _showSecuritySettingsDialog();
                   },
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'folder', child: Text('إنشاء مجلد جديد')),
+                    PopupMenuItem(value: 'security', child: Text('إعدادات القفل والحماية (PIN)')),
                     PopupMenuItem(value: 'backup', child: Text('إنشاء نسخة احتياطية (ZIP)')),
                     PopupMenuItem(value: 'restore', child: Text('استعادة نسخة احتياطية')),
                   ],
                 ),
               ],
             ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: 'ابحث بالاسم، الوسم، أو الملاحظات...',
-                prefixIcon: const Icon(Icons.search),
-                isDense: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onChanged: (val) => setState(() => _searchQuery = val),
-            ),
-          ),
-
-          // شريط المجلدات الفرعية في التبويب الرئيسي
-          if (_navIndex == 0)
-            SizedBox(
-              height: 48,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                children: [
-                  if (_currentFolderId != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: ActionChip(
-                        avatar: const Icon(Icons.home_outlined, size: 18),
-                        label: const Text('الرئيسية'),
-                        onPressed: () => setState(() => _currentFolderId = null),
-                      ),
+      body: _navIndex == 1
+          ? ScheduleScreen(folders: _folders, onOpenFolder: _openFolderById)
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                  child: TextField(
+                    decoration: InputDecoration(
+                      hintText: 'ابحث بالاسم، الوسم، أو الملاحظات...',
+                      prefixIcon: const Icon(Icons.search),
+                      isDense: true,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                  ..._currentSubFolders.map(
-                    (f) => Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: GestureDetector(
-                        onLongPress: () async {
-                          await _db.deleteFolder(f.id!);
-                          if (_currentFolderId == f.id) _currentFolderId = f.parentId;
-                          await _loadData();
-                        },
-                        child: ActionChip(
-                          avatar: const Icon(Icons.folder, size: 18),
-                          label: Text(f.name),
-                          onPressed: () => setState(() => _currentFolderId = f.id),
+                    onChanged: (val) => setState(() => _searchQuery = val),
+                  ),
+                ),
+
+                if (_navIndex == 0)
+                  SizedBox(
+                    height: 48,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      children: [
+                        if (_currentFolderId != null)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: ActionChip(
+                              avatar: const Icon(Icons.home_outlined, size: 18),
+                              label: const Text('الرئيسية'),
+                              onPressed: () => setState(() => _currentFolderId = null),
+                            ),
+                          ),
+                        ..._currentSubFolders.map(
+                          (f) => Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: GestureDetector(
+                              onLongPress: () => _showFolderOptions(f),
+                              child: ActionChip(
+                                avatar: Icon(
+                                  f.isLocked ? Icons.lock : Icons.folder,
+                                  size: 18,
+                                ),
+                                label: Text(f.name),
+                                onPressed: () => _openFolderWithLockCheck(f),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        ActionChip(
+                          avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
+                          label: const Text('مجلد'),
+                          onPressed: _showAddFolderDialog,
+                        ),
+                      ],
                     ),
                   ),
-                  ActionChip(
-                    avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
-                    label: const Text('مجلد'),
-                    onPressed: _showAddFolderDialog,
+
+                if (_allTags.isNotEmpty)
+                  SizedBox(
+                    height: 42,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      children: _allTags
+                          .map(
+                            (tag) => Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: FilterChip(
+                                label: Text('#$tag'),
+                                selected: _selectedTag == tag,
+                                onSelected: (sel) => setState(() => _selectedTag = sel ? tag : null),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
                   ),
-                ],
-              ),
-            ),
 
-          if (_allTags.isNotEmpty)
-            SizedBox(
-              height: 42,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                children: _allTags
-                    .map(
-                      (tag) => Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: FilterChip(
-                          label: Text('#$tag'),
-                          selected: _selectedTag == tag,
-                          onSelected: (sel) => setState(() => _selectedTag = sel ? tag : null),
-                        ),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
+                const Divider(height: 8),
 
-          const Divider(height: 8),
-
-          Expanded(
-            child: files.isEmpty
-                ? const Center(child: Text('لا توجد ملفات مطابقة حالياً'))
-                : ListView.builder(
-                    itemCount: files.length,
-                    itemBuilder: (ctx, i) {
-                      final f = files[i];
-                      final isSelected = _selectedFileIds.contains(f.id);
-                      return Card(
-                        color: isSelected
-                            ? Theme.of(context).colorScheme.primaryContainer.withOpacity(0.5)
-                            : null,
-                        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                        child: ListTile(
-                          leading: _selectionMode
-                              ? Checkbox(
-                                  value: isSelected,
-                                  onChanged: (_) => _toggleSelectFile(f.id!),
-                                )
-                              : Icon(
-                                  _iconForType(f.fileType),
-                                  color: _colorForType(f.fileType),
-                                  size: 32,
+                Expanded(
+                  child: files.isEmpty
+                      ? const Center(child: Text('لا توجد ملفات مطابقة حالياً'))
+                      : ListView.builder(
+                          itemCount: files.length,
+                          itemBuilder: (ctx, i) {
+                            final f = files[i];
+                            final isSelected = _selectedFileIds.contains(f.id);
+                            return Card(
+                              color: isSelected
+                                  ? Theme.of(context).colorScheme.primaryContainer.withOpacity(0.5)
+                                  : null,
+                              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                              child: ListTile(
+                                leading: _selectionMode
+                                    ? Checkbox(
+                                        value: isSelected,
+                                        onChanged: (_) => _toggleSelectFile(f.id!),
+                                      )
+                                    : Icon(
+                                        _iconForType(f.fileType),
+                                        color: _colorForType(f.fileType),
+                                        size: 32,
+                                      ),
+                                title: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(f.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    ),
+                                    if (f.linkedFileId != null)
+                                      const Padding(
+                                        padding: EdgeInsets.only(right: 4),
+                                        child: Icon(Icons.link, size: 16, color: Colors.grey),
+                                      ),
+                                  ],
                                 ),
-                          title: Row(
-                            children: [
-                              Expanded(
-                                child: Text(f.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (f.tags.isNotEmpty)
+                                      Text(
+                                        f.tags.map((t) => '#$t').join('  '),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Theme.of(context).colorScheme.primary,
+                                        ),
+                                      ),
+                                    if (f.notes.isNotEmpty)
+                                      Text(
+                                        f.notes,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                  ],
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      icon: Icon(
+                                        f.inPrintBasket ? Icons.print : Icons.print_outlined,
+                                        color: f.inPrintBasket
+                                            ? Theme.of(context).colorScheme.primary
+                                            : null,
+                                        size: 20,
+                                      ),
+                                      onPressed: () => _togglePrintBasket(f),
+                                    ),
+                                    IconButton(
+                                      icon: Icon(
+                                        f.isFavorite ? Icons.star : Icons.star_border,
+                                        color: f.isFavorite ? Colors.amber : null,
+                                        size: 20,
+                                      ),
+                                      onPressed: () => _toggleFavorite(f),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.more_vert, size: 20),
+                                      onPressed: () => _showFileDetails(f),
+                                    ),
+                                  ],
+                                ),
+                                onTap: () {
+                                  if (_selectionMode) {
+                                    _toggleSelectFile(f.id!);
+                                  } else {
+                                    _openFile(f);
+                                  }
+                                },
+                                onLongPress: () => _toggleSelectFile(f.id!),
                               ),
-                              if (f.linkedFileId != null)
-                                const Padding(
-                                  padding: EdgeInsets.only(right: 4),
-                                  child: Icon(Icons.link, size: 16, color: Colors.grey),
-                                ),
-                            ],
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (f.tags.isNotEmpty)
-                                Text(
-                                  f.tags.map((t) => '#$t').join('  '),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Theme.of(context).colorScheme.primary,
-                                  ),
-                                ),
-                              if (f.notes.isNotEmpty)
-                                Text(
-                                  f.notes,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                            ],
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: Icon(
-                                  f.inPrintBasket ? Icons.print : Icons.print_outlined,
-                                  color: f.inPrintBasket
-                                      ? Theme.of(context).colorScheme.primary
-                                      : null,
-                                  size: 20,
-                                ),
-                                onPressed: () => _togglePrintBasket(f),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  f.isFavorite ? Icons.star : Icons.star_border,
-                                  color: f.isFavorite ? Colors.amber : null,
-                                  size: 20,
-                                ),
-                                onPressed: () => _toggleFavorite(f),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.more_vert, size: 20),
-                                onPressed: () => _showFileDetails(f),
-                              ),
-                            ],
-                          ),
-                          onTap: () {
-                            if (_selectionMode) {
-                              _toggleSelectFile(f.id!);
-                            } else {
-                              _openFile(f);
-                            }
+                            );
                           },
-                          onLongPress: () => _toggleSelectFile(f.id!),
                         ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-      floatingActionButton: _selectionMode
+                ),
+              ],
+            ),
+      floatingActionButton: (_selectionMode || _navIndex == 1)
           ? null
           : FloatingActionButton.extended(
               onPressed: () => _showAddOrEditFileSheet(),
@@ -980,6 +1278,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onDestinationSelected: (i) => setState(() => _navIndex = i),
         destinations: [
           const NavigationDestination(icon: Icon(Icons.folder_copy_outlined), label: 'ملفاتي'),
+          const NavigationDestination(icon: Icon(Icons.calendar_month_outlined), label: 'الجدول'),
           const NavigationDestination(icon: Icon(Icons.star_outline), label: 'المفضلة'),
           const NavigationDestination(icon: Icon(Icons.history), label: 'الأخيرة'),
           NavigationDestination(
