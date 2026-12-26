@@ -28,6 +28,21 @@ jobs:
       - name: Generate Android project files
         run: flutter create . --platforms=android
 
+      - name: Force compileSdk 36 for plugins
+        run: |
+          if [ -f android/build.gradle.kts ]; then
+            cat << 'EOF' >> android/build.gradle.kts
+
+          subprojects {
+              plugins.withId("com.android.library") {
+                  extensions.configure<com.android.build.gradle.LibraryExtension> {
+                      compileSdk = 36
+                  }
+              }
+          }
+          EOF
+          fi
+
       - name: Install dependencies
         run: flutter pub get
 
