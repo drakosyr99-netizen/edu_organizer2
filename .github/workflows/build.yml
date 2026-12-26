@@ -28,6 +28,9 @@ jobs:
       - name: Generate Android project files
         run: flutter create . --platforms=android
 
+      - name: Set App Name to HA Organizer
+        run: sed -i 's/android:label="[^"]*"/android:label="HA Organizer"/' android/app/src/main/AndroidManifest.xml
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -42,5 +45,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: edu-organizer-apk
+          name: HA-Organizer-apk
           path: build/app/outputs/flutter-apk/app-release.apk
