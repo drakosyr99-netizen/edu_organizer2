@@ -7,6 +7,9 @@ import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/edu_models.dart';
+import 'screens/classroom_tools_screens.dart';
+import 'screens/pro_management_screens.dart';
+import 'screens/question_bank_screen.dart';
 import 'screens/tools_screens.dart';
 import 'services/db_service.dart';
 
@@ -60,7 +63,7 @@ class _EduOrganizerAppState extends State<EduOrganizerApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'منظّم الملفات التعليمية',
+      title: 'HA Organizer',
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar')],
       localizationsDelegates: const [
@@ -165,10 +168,20 @@ class _HomeScreenState extends State<HomeScreen> {
   int _navIndex = 0; // 0: ملفاتي، 1: الجدول، 2: المفضلة، 3: الأخيرة، 4: الطباعة
   int? _currentFolderId;
   String? _selectedTag;
+  String _selectedTypeFilter = 'all'; // all, pdf, word, image
   String _searchQuery = '';
 
   bool _selectionMode = false;
   final Set<int> _selectedFileIds = {};
+
+  static const List<int> _folderColors = [
+    0xFF1E6B7B,
+    0xFF2E7D32,
+    0xFFC62828,
+    0xFF6A1B9A,
+    0xFFEF6C00,
+    0xFF1565C0,
+  ];
 
   @override
   void initState() {
@@ -226,9 +239,20 @@ class _HomeScreenState extends State<HomeScreen> {
     } else if (_navIndex == 4) {
       list = list.where((f) => f.inPrintBasket).toList();
     } else if (_navIndex == 0) {
-      if (_searchQuery.trim().isEmpty && _selectedTag == null && _currentFolderId != null) {
+      if (_searchQuery.trim().isEmpty &&
+          _selectedTag == null &&
+          _selectedTypeFilter == 'all' &&
+          _currentFolderId != null) {
         list = list.where((f) => f.folderId == _currentFolderId).toList();
       }
+    }
+
+    if (_selectedTypeFilter == 'pdf') {
+      list = list.where((f) => f.fileType == 'pdf').toList();
+    } else if (_selectedTypeFilter == 'word') {
+      list = list.where((f) => f.fileType == 'doc' || f.fileType == 'docx').toList();
+    } else if (_selectedTypeFilter == 'image') {
+      list = list.where((f) => f.fileType == 'image').toList();
     }
 
     if (_selectedTag != null) {
@@ -410,7 +434,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (!folder.isLocked && (prefs.getString('app_pin') ?? '').isEmpty) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('اضبط رمزاً سرياً أولاً من قائمة الإعدادات')),
+                      const SnackBar(content: Text('اضبط رمزاً سرياً أولاً من القائمة الجانبية')),
                     );
                   }
                   return;
@@ -523,30 +547,58 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _showAddFolderDialog() async {
     final controller = TextEditingController();
     final parent = _folderById(_currentFolderId);
+    int chosenColor = _folderColors.first;
+
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(parent == null ? 'مجلد رئيسي جديد' : 'مجلد فرعي داخل: ${parent.name}'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(hintText: 'مثال: بكالوريا - تحليل'),
-          autofocus: true,
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-          FilledButton(
-            onPressed: () async {
-              if (controller.text.trim().isNotEmpty) {
-                await _db.insertFolder(
-                  CategoryFolder(name: controller.text.trim(), parentId: _currentFolderId),
-                );
-                await _loadData();
-              }
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('إضافة'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(parent == null ? 'مجلد رئيسي جديد' : 'مجلد فرعي داخل: ${parent.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: controller,
+                decoration: const InputDecoration(hintText: 'مثال: بكالوريا - تحليل'),
+                autofocus: true,
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 10,
+                children: _folderColors.map((c) {
+                  final selected = chosenColor == c;
+                  return GestureDetector(
+                    onTap: () => setDlgState(() => chosenColor = c),
+                    child: CircleAvatar(
+                      radius: selected ? 18 : 14,
+                      backgroundColor: Color(c),
+                      child: selected ? const Icon(Icons.check, color: Colors.white, size: 16) : null,
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () async {
+                if (controller.text.trim().isNotEmpty) {
+                  await _db.insertFolder(
+                    CategoryFolder(
+                      name: controller.text.trim(),
+                      colorValue: chosenColor,
+                      parentId: _currentFolderId,
+                    ),
+                  );
+                  await _loadData();
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('إضافة'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -993,6 +1045,107 @@ class _HomeScreenState extends State<HomeScreen> {
     final currentFolder = _folderById(_currentFolderId);
 
     return Scaffold(
+      drawer: Drawer(
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            DrawerHeader(
+              decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Icon(Icons.auto_awesome_mosaic_rounded,
+                      size: 40, color: Theme.of(context).colorScheme.primary),
+                  const SizedBox(height: 8),
+                  Text('HA Organizer Pro', style: Theme.of(context).textTheme.titleLarge),
+                  const Text('المساعد الشامل للمدرّس', style: TextStyle(fontSize: 12)),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.groups_outlined),
+              title: const Text('الشعب والطلاب والمستحقات'),
+              subtitle: const Text('إنجاز الدروس، الحضور، العلامات، المال'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ProManagementHubScreen()),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.handyman_outlined),
+              title: const Text('أدوات PDF والصف'),
+              subtitle: const Text('صور إلى PDF، مؤقّت امتحاني، سبورة'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ClassroomToolsHubScreen(onFileSaved: _loadData),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.quiz_outlined),
+              title: const Text('بنك الأسئلة والأفكار'),
+              subtitle: const Text('مسائل مصنّفة مع رموز رياضية'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const QuestionBankScreen()),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.analytics_outlined),
+              title: const Text('لوحة التحكم والإحصائيات'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => DashboardScreen(
+                      files: _allFiles,
+                      folders: _folders,
+                      onOpenFolder: _openFolderById,
+                    ),
+                  ),
+                );
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.lock_outline),
+              title: const Text('إعدادات القفل والحماية (PIN)'),
+              onTap: () {
+                Navigator.pop(context);
+                _showSecuritySettingsDialog();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.backup_outlined),
+              title: const Text('إنشاء نسخة احتياطية (ZIP)'),
+              onTap: () {
+                Navigator.pop(context);
+                _handleBackup();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.restore_outlined),
+              title: const Text('استعادة نسخة احتياطية'),
+              onTap: () {
+                Navigator.pop(context);
+                _handleRestore();
+              },
+            ),
+          ],
+        ),
+      ),
       appBar: _selectionMode
           ? AppBar(
               leading: IconButton(icon: const Icon(Icons.close), onPressed: _exitSelectionMode),
@@ -1027,7 +1180,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   : null,
               title: Text(
                 _navIndex == 0
-                    ? (currentFolder?.name ?? 'منظّم ملفاتي')
+                    ? (currentFolder?.name ?? 'HA Organizer')
                     : _navIndex == 1
                         ? 'جدول الحصص'
                         : _navIndex == 2
@@ -1053,16 +1206,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
                 IconButton(
-                  icon: const Icon(Icons.analytics_outlined),
-                  tooltip: 'لوحة التحكم والإحصائيات',
+                  icon: const Icon(Icons.handyman_outlined),
+                  tooltip: 'أدوات PDF والصف',
                   onPressed: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => DashboardScreen(
-                        files: _allFiles,
-                        folders: _folders,
-                        onOpenFolder: _openFolderById,
-                      ),
+                      builder: (_) => ClassroomToolsHubScreen(onFileSaved: _loadData),
                     ),
                   ),
                 ),
@@ -1070,20 +1219,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: Icon(widget.isDark ? Icons.light_mode : Icons.dark_mode),
                   onPressed: widget.onToggleTheme,
                   tooltip: 'تبديل الوضع الليلي',
-                ),
-                PopupMenuButton<String>(
-                  onSelected: (val) {
-                    if (val == 'backup') _handleBackup();
-                    if (val == 'restore') _handleRestore();
-                    if (val == 'folder') _showAddFolderDialog();
-                    if (val == 'security') _showSecuritySettingsDialog();
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'folder', child: Text('إنشاء مجلد جديد')),
-                    PopupMenuItem(value: 'security', child: Text('إعدادات القفل والحماية (PIN)')),
-                    PopupMenuItem(value: 'backup', child: Text('إنشاء نسخة احتياطية (ZIP)')),
-                    PopupMenuItem(value: 'restore', child: Text('استعادة نسخة احتياطية')),
-                  ],
                 ),
               ],
             ),
@@ -1104,9 +1239,24 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
 
+                // شريط الفلترة السريعة حسب نوع الملف
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      _typeFilterChip('all', 'الكل'),
+                      _typeFilterChip('pdf', 'PDF'),
+                      _typeFilterChip('word', 'Word'),
+                      _typeFilterChip('image', 'صور'),
+                    ],
+                  ),
+                ),
+
                 if (_navIndex == 0)
                   SizedBox(
-                    height: 48,
+                    height: 46,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1129,6 +1279,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 avatar: Icon(
                                   f.isLocked ? Icons.lock : Icons.folder,
                                   size: 18,
+                                  color: Color(f.colorValue),
                                 ),
                                 label: Text(f.name),
                                 onPressed: () => _openFolderWithLockCheck(f),
@@ -1147,7 +1298,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 if (_allTags.isNotEmpty)
                   SizedBox(
-                    height: 42,
+                    height: 40,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1290,6 +1441,18 @@ class _HomeScreenState extends State<HomeScreen> {
             label: 'الطباعة',
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _typeFilterChip(String value, String label) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: ChoiceChip(
+        label: Text(label),
+        visualDensity: VisualDensity.compact,
+        selected: _selectedTypeFilter == value,
+        onSelected: (_) => setState(() => _selectedTypeFilter = value),
       ),
     );
   }
