@@ -488,7 +488,7 @@ class _ClassDetailScreenState extends State<ClassDetailScreen> {
                           itemCount: _students.length,
                           itemBuilder: (ctx, i) {
                             final s = _students[i];
-                            return FutureBuilder<List>>(
+                            return FutureBuilder(
                               future: _db.getStudentRecords(s['id']),
                               builder: (ctx, snap) {
                                 final recs = snap.data ?? [];
