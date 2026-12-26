@@ -31,6 +31,30 @@ jobs:
       - name: Set App Name to HA Organizer
         run: sed -i 's/android:label="[^"]*"/android:label="HA Organizer"/' android/app/src/main/AndroidManifest.xml
 
+      - name: Disable Release Lint to prevent LintDriver crash
+        run: |
+          if [ -f android/app/build.gradle.kts ]; then
+            cat << 'EOF' >> android/app/build.gradle.kts
+
+          android {
+              lint {
+                  checkReleaseBuilds = false
+                  abortOnError = false
+              }
+          }
+          EOF
+          elif [ -f android/app/build.gradle ]; then
+            cat << 'EOF' >> android/app/build.gradle
+
+          android {
+              lintOptions {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+          }
+          EOF
+          fi
+
       - name: Install dependencies
         run: flutter pub get
 
