@@ -491,7 +491,7 @@ class _ClassDetailScreenState extends State<ClassDetailScreen> {
                             return FutureBuilder(
                               future: _db.getStudentRecords(s['id']),
                               builder: (ctx, snap) {
-                                final recs = snap.data ?? [];
+                                final recs = (snap.data as List?) ?? [];
                                 final last = recs.isNotEmpty ? recs.first : null;
                                 return Card(
                                   margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
