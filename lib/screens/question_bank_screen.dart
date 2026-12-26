@@ -19,7 +19,7 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
   final _picker = ImagePicker();
   List> _questions = [];
   String _selectedDifficulty = 'الكل';
-  static const _difficulties = ['سهل', 'متوسط', 'متفوقين'];
+String _searchQuery = '';
 
   static const List<String> _difficulties = ['سهل', 'متوسط', 'متفوقين'];
   static const List<String> _mathSymbols = [
@@ -40,7 +40,7 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
     setState(() => _questions = data);
   }
 
-  List> get _filtered {
+List> get _filtered {
     return _questions.where((q) {
       if (_selectedDifficulty != 'الكل' && q['difficulty'] != _selectedDifficulty) {
         return false;
